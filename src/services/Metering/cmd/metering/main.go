@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
+	"github.com/jackc/pgx/v5/pgxpool"
 )
 
 func main() {
@@ -21,8 +22,22 @@ func main() {
 	cfg, err := config.Load(".")
 	if err != nil {
 		logger.Error("Failed to load config", "error", err)
-		return
+		os.Exit(1)
 	}
+
+	config, err := pgxpool.ParseConfig(cfg.ConnectionString)
+	if err != nil {
+		logger.Error("Failed to parse config", "error", err)
+		os.Exit(1)
+	}
+
+	pool, err := pgxpool.NewWithConfig(context.Background(), config)
+	if err != nil {
+		logger.Error("Failed to connect to database", "error", err)
+		os.Exit(1)
+	}
+	defer pool.Close()
+
 	var router *gin.Engine
 	if cfg.Environment == "development" {
 		gin.SetMode(gin.DebugMode)
@@ -33,7 +48,7 @@ func main() {
 		httptransport.CorrelationID(),
 		httptransport.RequestLogger(logger),
 	)
-	httptransport.RegisterHealthRoutes(router)
+	httptransport.RegisterHealthRoutes(router, pool.Ping)
 
 	httpAddr := ":" + strconv.Itoa(cfg.HTTPPort)
 	server := &http.Server{

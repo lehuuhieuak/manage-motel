@@ -8,8 +8,17 @@ builder.AddServiceDefaults();
 
 builder.Services.AddControllers();
 builder.Services.AddApplication();
+
+var connectionString = builder.Configuration.GetConnectionString("DefaultConnection")
+    ?? throw new InvalidOperationException("ConnectionString not found.");
+builder.Services.AddHealthChecks()
+    .AddSqlServer(
+        connectionString,
+        name: "sql-server",
+        healthQuery: "SELECT 1;",
+        timeout: TimeSpan.FromSeconds(3));
+
 builder.Services.AddInfrastructure(builder.Configuration);
-// Learn more about configuring OpenAPI at https://aka.ms/aspnet/openapi
 builder.Services.AddOpenApi();
 
 var app = builder.Build();

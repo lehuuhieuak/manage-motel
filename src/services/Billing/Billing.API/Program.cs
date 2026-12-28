@@ -8,7 +8,16 @@ builder.AddServiceDefaults();
 builder.Services.AddControllers();
 builder.Services.AddApplication();
 builder.Services.AddInfrastructure(builder.Configuration);
-builder.Services.AddHealthChecks();
+
+var connectionString = builder.Configuration.GetConnectionString("DefaultConnection")
+    ?? throw new InvalidOperationException("ConnectionString not found.");
+builder.Services.AddHealthChecks()
+    .AddSqlServer(
+        connectionString,
+        name: "sql-server",
+        healthQuery: "SELECT 1;",
+        timeout: TimeSpan.FromSeconds(3));
+
 builder.Services.AddOpenApi();
 
 var app = builder.Build();

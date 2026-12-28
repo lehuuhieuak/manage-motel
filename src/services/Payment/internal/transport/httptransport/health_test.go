@@ -1,7 +1,9 @@
 package httptransport
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -14,7 +16,9 @@ func NewRouter(t *testing.T) *gin.Engine {
 
 	gin.SetMode(gin.TestMode)
 	router := gin.New()
-	RegisterHealthRoutes(router)
+	RegisterHealthRoutes(router, func(context.Context) error {
+		return nil
+	})
 
 	return router
 }
@@ -62,5 +66,21 @@ func TestReadyHealth_ReturnsOk(t *testing.T) {
 
 	if body["status"] != "ready" {
 		t.Fatalf("Expected body status to be 'ready', but got '%s'", body["status"])
+	}
+}
+
+func TestReadyHealth_Returns503WhenPingFails(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	router := gin.New()
+	RegisterHealthRoutes(router, func(context.Context) error {
+		return errors.New("postgres unavailable")
+	})
+
+	response := httptest.NewRecorder()
+	request := httptest.NewRequest(http.MethodGet, "/health/ready", nil)
+	router.ServeHTTP(response, request)
+
+	if response.Code != http.StatusServiceUnavailable {
+		t.Fatalf("expected HTTP 503, got %d", response.Code)
 	}
 }

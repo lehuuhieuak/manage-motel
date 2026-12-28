@@ -1,4 +1,5 @@
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.Extensions.Diagnostics.HealthChecks;
 
 namespace Rental.API.Controllers
 {
@@ -16,12 +17,25 @@ namespace Rental.API.Controllers
         }
 
         [HttpGet("ready")]
-        public IActionResult GetReady()
+        [ProducesResponseType(StatusCodes.Status200OK)]
+        [ProducesResponseType(StatusCodes.Status503ServiceUnavailable)]
+        public async Task<IActionResult> GetReady(
+            [FromServices] HealthCheckService healthChecks,
+            CancellationToken cancellationToken)
         {
-            return Ok(new
+            var report = await healthChecks
+                .CheckHealthAsync(check => check.Name == "sql-server", cancellationToken);
+            if (report.Status == HealthStatus.Healthy)
             {
-                Status = "ready"
-            });
+                return Ok(new
+                {
+                    Status = "healthy"
+                });
+            }
+
+            return Problem(
+                statusCode: StatusCodes.Status503ServiceUnavailable,
+                title: "SQL Server unavailable");
         }
     }
 }

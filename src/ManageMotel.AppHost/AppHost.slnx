@@ -18,6 +18,7 @@
     <Project Path="../services/Rental/Rental.Infrastructure/Rental.Infrastructure.csproj" />
   </Folder>
   <Project Path="../Gateway/Gateway.csproj" />
+  <Project Path="../ManageMotel.LocalProvisioner/ManageMotel.LocalProvisioner.csproj" Id="40ababd2-a120-487e-950b-f0069a18f337" />
   <Project Path="../ManageMotel.ServiceDefaults/ServiceDefault/ManageMotel.ServiceDefault.csproj" Id="1c809a76-0d77-4ed8-a7e9-b7c840b7753c" />
   <Project Path="ManageMotel.AppHost.csproj" />
 </Solution>

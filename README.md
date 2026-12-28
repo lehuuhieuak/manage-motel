@@ -5,9 +5,36 @@ and [docs/architecture.md](docs/architecture.md).
 
 ## Run locally with Aspire
 
-Aspire is the primary local runner. Run these commands from the repository root
-with the .NET 10 SDK, Go 1.25 or later, and Node.js 22.22 or later with npm on
-`PATH`. The current application scaffold runs without Docker.
+Aspire starts the applications and provisions SQL Server, PostgreSQL, and
+RabbitMQ in Docker. Run the commands below from the repository root with the
+.NET 10 SDK, Go 1.25 or later, and Node.js 22.22 or later with npm on `PATH`.
+Start Docker Desktop with Linux containers and check that `docker version`
+reports a running server.
+
+### Configure local passwords
+
+Store the following passwords in the AppHost's .NET User Secrets. Use a
+different password for each resource and application account. SQL Server
+requires passwords that meet its complexity policy. Keep the same values when
+reusing existing volumes because their database and broker accounts persist.
+
+```powershell
+$appHost = 'src/ManageMotel.AppHost/ManageMotel.AppHost.csproj'
+$parameters = @(
+    'sql-password', 'postgres-password', 'rabbit-password',
+    'identity-app-password', 'billing-app-password', 'rental-app-password',
+    'metering-app-password', 'payment-app-password'
+)
+
+foreach ($parameter in $parameters) {
+    $password = Read-Host "Password for $parameter" -AsSecureString
+    $credential = [System.Net.NetworkCredential]::new('', $password)
+    dotnet user-secrets set "Parameters:$parameter" $credential.Password --project $appHost
+    if ($LASTEXITCODE -ne 0) { throw "Could not save $parameter" }
+}
+```
+
+### Start and check the application
 
 ```bash
 dotnet dev-certs https --trust
@@ -16,7 +43,10 @@ dotnet run --project src/ManageMotel.AppHost --launch-profile https
 ```
 
 Trust the HTTPS development certificate on first setup. Open the Dashboard URL
-printed by AppHost and select the `frontend` endpoint to open the React app.
+printed by AppHost and select **Resources**. Check that `sql-server`, `postgresql`,
+and `rabbitmq` are healthy and that the five `*-db-provisioner` resources finish
+successfully. Open the `frontend` endpoint to use the React app. The `rabbitmq`
+resource also exposes its management UI in the Dashboard.
 The frontend proxies `/api` and `/health` requests to the YARP gateway. Press
 `Ctrl+C` in the AppHost terminal to stop the local applications.
 
@@ -31,15 +61,18 @@ The frontend proxies `/api` and `/health` requests to the YARP gateway. Press
 | `payment-service` | `http://localhost:8005` | PostgreSQL `payment_db` |
 
 The gateway and all five backend services expose `GET /health/live` and
-`GET /health/ready`. With AppHost running, check both endpoints for each service
-and expect HTTP 200:
+`GET /health/ready`. Identity, Billing, Rental, Metering, and Payment each probe
+their own database on `/health/ready`. With the database running, both endpoints
+return HTTP 200. If the database stops while the service keeps running, liveness
+remains 200 and readiness returns 503. Readiness returns to 200 when the service
+can connect again. The curl command follows redirects to local HTTPS endpoints.
 
 ```bash
-for port in 5241 8001 8002 8003 8004 8005; do
+for port in 8001 8002 8003 8004 8005; do
   for probe in live ready; do
     url="http://localhost:${port}/health/${probe}"
     printf '%s\n' "$url"
-    curl -fsS -w '\nHTTP %{http_code}\n' "$url"
+    curl -sSL -w '\nHTTP %{http_code}\n' "$url"
   done
 done
 ```
@@ -48,28 +81,35 @@ To check the frontend proxy, open `/health/ready` on the frontend URL shown in t
 Dashboard. The response comes from the Gateway. If a listed port is in use,
 free it before restarting AppHost.
 
-### Local infrastructure
+### Restart and reset local infrastructure
 
-The database column records service ownership. Each backend owns its database
-and migrations, and accesses other services through APIs or integration events.
-AppHost supplies the five upstream URLs to YARP and the Gateway URL to Vite.
-The current health endpoints report application status. Provisioning SQL Server,
-PostgreSQL, and RabbitMQ and injecting their connection settings are pending.
+AppHost gives each service a connection to its own database. The provisioners
+create the application accounts and verify their connections. Each service owns
+its schema and migrations. AppHost supplies upstream URLs to YARP and the gateway
+URL to Vite.
 
-### Docker Compose fallback
+To restart, stop AppHost with `Ctrl+C` and run the same start command again.
+The following volumes retain state across restarts.
 
-The optional Compose fallback is reserved for SQL Server, PostgreSQL, and
-RabbitMQ. Aspire remains responsible for starting Gateway, the five backend
-services, and React. To use the fallback, the Compose definition and the service
-configuration for external dependency endpoints need to be in place first.
+| Docker volume | State retained |
+| --- | --- |
+| `manage-motel-local-sqlserver` | SQL Server databases, rows, and logins |
+| `manage-motel-local-postgresql` | PostgreSQL databases, rows, and roles |
+| `manage-motel-local-rabbitmq` | Broker configuration and durable queue data. Messages must be published as persistent to survive a restart. |
 
-Once the fallback is configured, start the dependencies with `docker compose up -d`
-from the directory containing the Compose file, then check their state with
-`docker compose ps`. Start AppHost with the external database and broker
-connection settings for those dependencies. Stop the applications with
-`Ctrl+C`, then stop the Compose dependencies with `docker compose stop`.
-See the [local orchestration architecture](docs/architecture.md#local-orchestration-with-net-aspire)
-for ownership and provisioning boundaries.
+To reset, first stop AppHost and wait for its containers to disappear from
+Docker. Container cleanup can continue briefly after AppHost stops.
+**Removing these volumes permanently deletes the project's local database and
+broker data.** Remove them only when you want to start with empty storage.
+
+```powershell
+docker volume rm manage-motel-local-sqlserver manage-motel-local-postgresql manage-motel-local-rabbitmq
+```
+
+If Docker reports a volume in use, identify the stopped container still attached
+to that project volume and remove that container before retrying. Start AppHost
+again to recreate the volumes, five databases, and application accounts. User
+Secrets are stored separately and remain available after the reset.
 
 ## Build the repository
 
@@ -101,8 +141,8 @@ The build runs these steps in order and stops with a nonzero exit code when a
 step fails:
 
 1. Build `src/ManageMotel.AppHost/AppHost.slnx`, including AppHost, Gateway,
-   ServiceDefaults, Identity, Rental, and Billing. `dotnet build` restores NuGet
-   dependencies automatically.
+   ServiceDefaults, LocalProvisioner, Identity, Rental, and Billing. `dotnet build`
+   restores NuGet dependencies automatically.
 2. Build the Metering and Payment Go executables. Go downloads missing modules;
    `-mod=readonly` prevents automatic edits to `go.mod`.
 3. Run `npm ci --include=dev --no-audit --no-fund` in `src/frontend`, then
